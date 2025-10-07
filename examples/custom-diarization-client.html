@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Exemplo de Diarização Customizada</title>
+    <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+
+        .header {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin: 20px 0;
+        }
+
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        .start-btn {
+            background: #4CAF50;
+            color: white;
+        }
+
+        .stop-btn {
+            background: #f44336;
+            color: white;
+        }
+
+        .speakers-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin: 20px 0;
+        }
+
+        .speaker-card {
+            background: white;
+            border-radius: 10px;
+            padding: 20px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .speaker-header {
+            font-size: 1.2em;
+            font-weight: bold;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 3px solid;
+        }
+
+        .transcription-item {
+            margin: 10px 0;
+            padding: 10px;
+            background: #f9f9f9;
+            border-radius: 5px;
+            border-left: 3px solid;
+        }
+
+        .timestamp {
+            font-size: 0.8em;
+            color: #666;
+            margin-bottom: 5px;
+        }
+
+        .confidence {
+            font-size: 0.8em;
+            color: #666;
+            margin-top: 5px;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #ddd;
+        }
+
+        .stat {
+            flex: 1;
+            text-align: center;
+        }
+
+        .stat-value {
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #333;
+        }
+
+        .stat-label {
+            font-size: 0.9em;
+            color: #666;
+        }
+
+        /* Cores dos speakers */
+        .speaker-0 { color: #2196F3; }
+        .speaker-1 { color: #FF9800; }
+        .speaker-2 { color: #9C27B0; }
+        .speaker-3 { color: #E91E63; }
+        .speaker-4 { color: #00BCD4; }
+        .speaker-5 { color: #FF5722; }
+        .speaker-6 { color: #795548; }
+        .speaker-7 { color: #607D8B; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🎤 Exemplo de Diarização Customizada</h1>
+        <p>Este exemplo mostra como processar e exibir transcrições separadas por speaker</p>
+
+        <div class="controls">
+            <button class="start-btn" onclick="startRecording()">Iniciar Gravação</button>
+            <button class="stop-btn" onclick="stopRecording()">Parar Gravação</button>
+        </div>
+
+        <div class="stats">
+            <div class="stat">
+                <div class="stat-value" id="totalTranscripts">0</div>
+                <div class="stat-label">Total de Transcrições</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="speakerCount">0</div>
+                <div class="stat-label">Speakers Detectados</div>
+            </div>
+            <div class="stat">
+                <div class="stat-value" id="avgConfidence">0%</div>
+                <div class="stat-label">Confiança Média</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="speakers-grid" id="speakersGrid"></div>
+
+    <script>
+        let socket;
+        let audioContext;
+        const speakerData = new Map();
+        let totalTranscripts = 0;
+        let totalConfidence = 0;
+
+        // Conectar ao servidor WebSocket
+        socket = io('http://localhost:3000');
+
+        socket.on('connect', () => {
+            console.log('Conectado ao servidor');
+        });
+
+        socket.on('transcription', (data) => {
+            if (data.isFinal && data.speaker !== null && data.speaker !== undefined) {
+                addTranscription(data);
+                updateStats();
+            }
+        });
+
+        function addTranscription(data) {
+            const { speaker, transcript, confidence, timestamp } = data;
+
+            // Criar card do speaker se não existir
+            if (!speakerData.has(speaker)) {
+                createSpeakerCard(speaker);
+                speakerData.set(speaker, {
+                    transcriptions: [],
+                    totalConfidence: 0,
+                    count: 0
+                });
+            }
+
+            // Adicionar transcrição
+            const speakerInfo = speakerData.get(speaker);
+            speakerInfo.transcriptions.push({ transcript, confidence, timestamp });
+            speakerInfo.totalConfidence += confidence;
+            speakerInfo.count++;
+
+            // Atualizar UI
+            const card = document.getElementById(`speaker-${speaker}`);
+            const transcriptionsDiv = card.querySelector('.transcriptions');
+
+            const item = document.createElement('div');
+            item.className = 'transcription-item';
+            item.style.borderLeftColor = getSpeakerColor(speaker);
+
+            item.innerHTML = `
+                <div class="timestamp">${new Date(timestamp).toLocaleTimeString()}</div>
+                <div>${transcript}</div>
+                <div class="confidence">Confiança: ${(confidence * 100).toFixed(1)}%</div>
+            `;
+
+            transcriptionsDiv.appendChild(item);
+            transcriptionsDiv.scrollTop = transcriptionsDiv.scrollHeight;
+
+            // Atualizar estatísticas do speaker
+            const avgConf = (speakerInfo.totalConfidence / speakerInfo.count * 100).toFixed(1);
+            card.querySelector('.speaker-stats').innerHTML = `
+                <div class="stat">
+                    <div class="stat-value">${speakerInfo.count}</div>
+                    <div class="stat-label">Falas</div>
+                </div>
+                <div class="stat">
+                    <div class="stat-value">${avgConf}%</div>
+                    <div class="stat-label">Confiança</div>
+                </div>
+            `;
+
+            totalTranscripts++;
+            totalConfidence += confidence;
+        }
+
+        function createSpeakerCard(speaker) {
+            const grid = document.getElementById('speakersGrid');
+            const card = document.createElement('div');
+            card.className = 'speaker-card';
+            card.id = `speaker-${speaker}`;
+
+            const color = getSpeakerColor(speaker);
+
+            card.innerHTML = `
+                <div class="speaker-header speaker-${speaker}" style="border-color: ${color}">
+                    👤 Speaker ${speaker}
+                </div>
+                <div class="speaker-stats stats"></div>
+                <div class="transcriptions" style="max-height: 400px; overflow-y: auto; margin-top: 15px;"></div>
+            `;
+
+            grid.appendChild(card);
+        }
+
+        function getSpeakerColor(speaker) {
+            const colors = {
+                0: '#2196F3',
+                1: '#FF9800',
+                2: '#9C27B0',
+                3: '#E91E63',
+                4: '#00BCD4',
+                5: '#FF5722',
+                6: '#795548',
+                7: '#607D8B'
+            };
+            return colors[speaker] || '#999';
+        }
+
+        function updateStats() {
+            document.getElementById('totalTranscripts').textContent = totalTranscripts;
+            document.getElementById('speakerCount').textContent = speakerData.size;
+
+            if (totalTranscripts > 0) {
+                const avgConf = (totalConfidence / totalTranscripts * 100).toFixed(1);
+                document.getElementById('avgConfidence').textContent = avgConf + '%';
+            }
+        }
+
+        async function startRecording() {
+            try {
+                // Limpar dados anteriores
+                speakerData.clear();
+                totalTranscripts = 0;
+                totalConfidence = 0;
+                document.getElementById('speakersGrid').innerHTML = '';
+                updateStats();
+
+                // Capturar áudio
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        channelCount: 1,
+                        sampleRate: 16000,
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                    }
+                });
+
+                audioContext = new AudioContext({ sampleRate: 16000 });
+                const source = audioContext.createMediaStreamSource(stream);
+                const processor = audioContext.createScriptProcessor(4096, 1, 1);
+
+                processor.onaudioprocess = (e) => {
+                    if (!socket || !socket.connected) return;
+
+                    const inputData = e.inputBuffer.getChannelData(0);
+                    const pcmData = new Int16Array(inputData.length);
+
+                    for (let i = 0; i < inputData.length; i++) {
+                        const s = Math.max(-1, Math.min(1, inputData[i]));
+                        pcmData[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                    }
+
+                    socket.emit('audio-data', pcmData);
+                };
+
+                source.connect(processor);
+                processor.connect(audioContext.destination);
+
+                window.audioProcessor = processor;
+                window.audioStream = stream;
+
+                socket.emit('start-transcription', { sessionId: Date.now() });
+                alert('Gravação iniciada!');
+            } catch (error) {
+                console.error('Erro:', error);
+                alert('Erro ao acessar microfone: ' + error.message);
+            }
+        }
+
+        function stopRecording() {
+            if (window.audioProcessor) {
+                window.audioProcessor.disconnect();
+            }
+            if (window.audioStream) {
+                window.audioStream.getTracks().forEach(track => track.stop());
+            }
+            if (audioContext) {
+                audioContext.close();
+            }
+
+            socket.emit('stop-transcription');
+            alert('Gravação parada!');
+        }
+
+        // Exportar transcrições
+        function exportTranscriptions() {
+            const data = {
+                timestamp: new Date().toISOString(),
+                totalTranscripts,
+                speakers: {}
+            };
+
+            speakerData.forEach((info, speaker) => {
+                data.speakers[speaker] = {
+                    count: info.count,
+                    avgConfidence: (info.totalConfidence / info.count * 100).toFixed(1),
+                    transcriptions: info.transcriptions
+                };
+            });
+
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `transcription-${Date.now()}.json`;
+            a.click();
+        }
+    </script>
+</body>
+</html>
